@@ -271,7 +271,8 @@ Y aquí está la versión corregida del SpeedController:
 ```cpp
 // SpeedController.cpp
 #include "SpeedController.h"
-
+extern std::atomic<uint32_t> pulsesLeft;
+extern std::atomic<uint32_t> pulsesRight;
 // Constantes del PID
 #define KP 0.5f
 #define KI 0.1f
