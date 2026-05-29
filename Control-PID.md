@@ -122,6 +122,8 @@ void SpeedController::updateControl() {
 
 1. **Seguimiento visual fluido:** Si tu script de visión en el navegador detecta que el objetivo se aleja, sube gradualmente el `speed`. El ESP32 va a recibir ese cambio y el PID va a ajustar el voltaje exacto para compensar la inercia del chasis.
 2. **Inmunidad a superficies:** Si el robot pasa de suelo liso a una alfombra, las RPM van a tender a bajar. El error físico aumentará, la corrección PID subirá el PWM de inmediato para mantener las RPM deseadas, y el robot no perderá el ritmo de tracking que le dicta la cámara.
+
+### Mejoras
 Veo que tienes un sistema con encoders que quieres mejorar. Hay algunos problemas en tu código actual que necesitas corregir para que el control de velocidad funcione correctamente:
 
 Problemas identificados:
