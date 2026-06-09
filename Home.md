@@ -70,6 +70,41 @@ void tofTask(void *pv) {
 
 Paso 2: Calcular odometría con los mismos pulsos    
 
+Ya estás leyendo pulsos en updateControl(). Puedes duplicar esa lectura (o mejor, compartir los pulsos acumulados) para una tarea de odometría. Como usas exchange(0), los pulsos se resetean cada 20 ms. Puedes guardar una copia antes de resetear en una variable global atómica.
+
+Por ejemplo, en motorTask (o en una nueva tarea) captura los pulsos y calcula el desplazamiento:
+
+```cpp
+// Variables de odometría (globales)
+std::atomic<float> robotX{0}, robotY{0}, robotTheta{0};
+const float WHEEL_RADIUS = 0.05; // metros
+const float WHEEL_BASE = 0.20;   // separación entre ruedas
+const float PULSES_PER_REV = ENCODER_PPR * GEAR_RATIO; // pulsos por revolución completa de la rueda
+const float DIST_PER_PULSE = (2.0 * PI * WHEEL_RADIUS) / PULSES_PER_REV;
+
+void updateOdometry(uint32_t pulsesL, uint32_t pulsesR) {
+    float dLeft = pulsesL * DIST_PER_PULSE;
+    float dRight = pulsesR * DIST_PER_PULSE;
+    float dCenter = (dLeft + dRight) / 2.0;
+    float dTheta = (dRight - dLeft) / WHEEL_BASE;
+    
+    float theta = robotTheta.load();
+    float x = robotX.load();
+    float y = robotY.load();
+    
+    x += dCenter * cos(theta);
+    y += dCenter * sin(theta);
+    theta += dTheta;
+    // Normalizar theta a [-π, π]
+    theta = atan2(sin(theta), cos(theta));
+    
+    robotX.store(x, std::memory_order_release);
+    robotY.store(y, std::memory_order_release);
+    robotTheta.store(theta, std::memory_order_release);
+}
+```
+
+
 Llamas a esta función en motorTask justo después de capturar los pulsos (antes de resetearlos) o en una tarea separada que se sincronice con updateControl.
 
 Paso 3: Fusionar y construir el mapa
