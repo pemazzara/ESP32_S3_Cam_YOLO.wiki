@@ -27,16 +27,7 @@ Vamos a potenciar específicamente el ESP32 esclavo para que, además de enviar 
      y_obj = y + d * sin(θ + α)
      ```
    · Vas acumulando esos puntos en un mapa (por ejemplo, una cuadrícula de ocupación) para construir una representación del entorno.
-    y += dCenter * sin(theta);
-    theta += dTheta;
-    // Normalizar theta a [-π, π]
-    theta = atan2(sin(theta), cos(theta));
     
-    robotX.store(x, std::memory_order_release);
-    robotY.store(y, std::memory_order_release);
-    robotTheta.store(theta, std::memory_order_release);
-}
-```
 
 Llamas a esta función en motorTask justo después de capturar los pulsos (antes de resetearlos) o en una tarea separada que se sincronice con updateControl.
 
