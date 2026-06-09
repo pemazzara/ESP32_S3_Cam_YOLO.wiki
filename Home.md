@@ -18,3 +18,9 @@ Actual (Esclavo → Maestro):
 Encoders → Pulsos crudos → SPI → Maestro
 TOFs    → Distancias mm → SPI → Maestro
 ```
+Propuesta mejorada (Esclavo → Maestro):
+
+```
+Encoders → Pulsos → Odometría (x,y,θ) ┐
+TOFs    → Distancias                ├→ Fusión local → Mapa de ocupación → SPI → Maestro
+                                     └→ Detección de obstáculos
