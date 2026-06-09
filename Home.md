@@ -7,3 +7,14 @@ Se trata de un sistema que maneja un carro de dos ruedas mediante la Web. Tengo 
 2) maneja los motores mediante PID en base a comandos del máster y 
 
 3) envía al máster las lecturas de los sensores. El máster a su vez tiene una cámara, manda las imágenes por WebSockets a una página web que controla el sistema.
+
+Vamos a potenciar específicamente el ESP32 esclavo para que, además de enviar datos crudos, procese localmente la fusión sensorial y envíe al maestro información de más alto nivel.
+
+Arquitectura actual vs. mejorada
+
+Actual (Esclavo → Maestro):
+
+```
+Encoders → Pulsos crudos → SPI → Maestro
+TOFs    → Distancias mm → SPI → Maestro
+```
