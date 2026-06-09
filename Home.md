@@ -27,7 +27,70 @@ Vamos a potenciar específicamente el ESP32 esclavo para que, además de enviar 
      y_obj = y + d * sin(θ + α)
      ```
    · Vas acumulando esos puntos en un mapa (por ejemplo, una cuadrícula de ocupación) para construir una representación del entorno.
+    y += dCenter * sin(theta);
+    theta += dTheta;
+    // Normalizar theta a [-π, π]
+    theta = atan2(sin(theta), cos(theta));
+    
+    robotX.store(x, std::memory_order_release);
+    robotY.store(y, std::memory_order_release);
+    robotTheta.store(theta, std::memory_order_release);
+}
+```
 
+Llamas a esta función en motorTask justo después de capturar los pulsos (antes de resetearlos) o en una tarea separada que se sincronice con updateControl.
+
+Paso 3: Fusionar y construir el mapa
+
+En una tarea de mapeo (puede ser de baja prioridad, cada 200 ms), tomas la posición actual y la distancia TOF, y agregas un punto al mapa.
+
+Podrías almacenar una cuadrícula de ocupación simple:
+
+```cpp
+#define MAP_WIDTH 100  // celdas
+#define MAP_HEIGHT 100
+#define RESOLUTION 0.05 // 5 cm por celda
+int8_t occupancyGrid[MAP_WIDTH][MAP_HEIGHT] = {0}; // 0=desconocido, 100=ocupado
+
+void mappingTask(void *pv) {
+    while (1) {
+        if (new_tof_data.load(std::memory_order_acquire)) {
+            uint16_t d = distance_mm.load(std::memory_order_acquire);
+            new_tof_data.store(false);
+            
+            float x = robotX.load();
+            float y = robotY.load();
+            float theta = robotTheta.load();
+            
+            // Asumiendo sensor TOF apunta al frente (α=0)
+            float objX = x + (d / 1000.0) * cos(theta);
+            float objY = y + (d / 1000.0) * sin(theta);
+            
+            // Convertir a índices de grid
+            int gridX = (int)(objX / RESOLUTION) + MAP_WIDTH/2;
+            int gridY = (int)(objY / RESOLUTION) + MAP_HEIGHT/2;
+            if (gridX >= 0 && gridX < MAP_WIDTH && gridY >= 0 && gridY < MAP_HEIGHT) {
+                occupancyGrid[gridX][gridY] = 100; // marcar como ocupado
+                // Opcional: marcar celdas intermedias como libres (ray casting)
+            }
+        }
+        vTaskDelay(pdMS_TO_TICKS(200));
+    }
+}
+```
+
+Desafíos a tener en cuenta
+
+· Deriva de la odometría: los errores se acumulan. Para mitigarlo, puedes reiniciar la posición con marcas externas (beacons, cámara, etc.) o usar filtros de Kalman si tienes más sensores.
+· Sincronización temporal: el TOF y los encoders deben estar alineados en el tiempo. Leer ambos en la misma tarea o usar timestamps ayuda.
+· Precisión del TOF: los sensores VL53L1X tienen un campo de visión (FoV) de unos 15-27°, por lo que una sola medición te da un cono, no un punto fino. Puedes usar varios sensores o un servo para escanear.
+· Múltiples obstáculos: para mapear áreas más amplias necesitas girar el robot o el sensor.
+
+Posible extensión de tu arquitectura
+
+Podrías añadir una nueva tarea fusionTask que lea los datos de odometría (posición) y del TOF (distancia), y publique en una cola los puntos del mapa. Incluso podrías enviarlos por WiFi a un PC para visualizarlos en tiempo real.
+
+Si me dices qué sensor TOF concreto tienes y si el sensor está fijo o sobre un servomotor, puedo darte un ejemplo más preciso y ayudarte a integrarlo sin romper tu excelente estructura actual.
 Arquitectura actual vs. mejorada
 
 Actual (Esclavo → Maestro):
