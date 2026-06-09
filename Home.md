@@ -157,7 +157,8 @@ Posible extensión de tu arquitectura
 
 Podrías añadir una nueva tarea fusionTask que lea los datos de odometría (posición) y del TOF (distancia), y publique en una cola los puntos del mapa. Incluso podrías enviarlos por WiFi a un PC para visualizarlos en tiempo real.
 
-Si me dices qué sensor TOF concreto tienes y si el sensor está fijo o sobre un servomotor, puedo darte un ejemplo más preciso y ayudarte a integrarlo sin romper tu excelente estructura actual.
+...
+
 Arquitectura actual vs. mejorada
 
 Actual (Esclavo → Maestro):
