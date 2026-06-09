@@ -27,7 +27,48 @@ Vamos a potenciar específicamente el ESP32 esclavo para que, además de enviar 
      y_obj = y + d * sin(θ + α)
      ```
    · Vas acumulando esos puntos en un mapa (por ejemplo, una cuadrícula de ocupación) para construir una representación del entorno.
-    
+
+Cómo implementarlo en tu sistema actual
+
+Ya tienes:
+
+· Encoders leyendo pulsos (50 Hz).
+· Control de motores con FreeRTOS.
+· Variables atómicas para compartir datos entre tareas.
+
+Solo necesitas añadir:
+
+1. Lectura del sensor TOF (ej. VL53L1X por I2C) en otra tarea.
+2. Cálculo de odometría (integrar desplazamientos) a partir de los mismos pulsos que ya usas para el PID.
+3. Transformación de coordenadas y acumulación en un mapa simple.
+
+Paso 1: Añadir el sensor TOF
+
+Conecta un VL53L0X/VL53L1X al I2C del ESP32. Usa una librería como Adafruit_VL53L1X o SparkFun_VL53L1X. Crea una tarea que lea la distancia cada 50-100 ms.
+
+```cpp
+#include <Adafruit_VL53L1X.h>
+Adafruit_VL53L1X tof;
+
+std::atomic<uint16_t> distance_mm{0};
+std::atomic<bool> new_tof_data{false};
+
+void tofTask(void *pv) {
+    while (1) {
+        if (tof.dataReady()) {
+            int16_t d = tof.distance();
+            if (d > 0) {
+                distance_mm.store((uint16_t)d, std::memory_order_release);
+                new_tof_data.store(true, std::memory_order_release);
+            }
+            tof.clearInterrupt();
+        }
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
+}
+```
+
+Paso 2: Calcular odometría con los mismos pulsos    
 
 Llamas a esta función en motorTask justo después de capturar los pulsos (antes de resetearlos) o en una tarea separada que se sincronice con updateControl.
 
