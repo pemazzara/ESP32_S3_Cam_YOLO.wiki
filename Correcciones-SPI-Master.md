@@ -131,7 +131,181 @@ bool SPIMaster::sendSPIFrame(uint8_t* data, size_t len) {
 ## 💡 Nota sobre el Slave
 Para que esto funcione al 100%, **el código del Slave debe espejo de este**. El Slave también debe configurar su buffer de recepción para aceptar tramas de 64 bytes (con el padding incluido) y transmitir sus 64 bytes de respuesta en el mismo instante.
 
+// spi_master.h - Versión con alineación DMA garantizada
+class SPIMaster {
+private:
+    // ✅ Buffers alineados a 32 bytes para DMA
+    SPICommandFrame_t* tx_buffer_dma;   // Asignado con heap_caps_aligned_alloc
+    SPIResponseFrame_t* rx_buffer_dma;  // Asignado con heap_caps_aligned_alloc
+    
+    // Buffers de intercambio (también alineados)
+    SPIResponseFrame_t* rx_stable;
+    SPIResponseFrame_t* rx_active;
+    
+    // ... resto de miembros
+    
+public:
+    bool begin();
+    // ...
+};
+// spi_master.cpp - VERSIÓN FINAL CORREGIDA
+#include "spi_master.h"
 
+SPIMaster::SPIMaster() : initialized(false), spi(nullptr), errorCounter(0) {
+    // Asignar buffers DMA alineados a 32 bytes
+    tx_buffer_dma = (SPICommandFrame_t*) heap_caps_aligned_alloc(
+        32, sizeof(SPICommandFrame_t), MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    
+    rx_buffer_a = (SPIResponseFrame_t*) heap_caps_aligned_alloc(
+        32, sizeof(SPIResponseFrame_t), MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    
+    rx_buffer_b = (SPIResponseFrame_t*) heap_caps_aligned_alloc(
+        32, sizeof(SPIResponseFrame_t), MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    
+    rx_dma = rx_buffer_a;     // DMA escribe aquí
+    rx_safe = rx_buffer_b;    // Las tareas leen de aquí
+    
+    spi_mutex = xSemaphoreCreateMutex();
+    data_mutex = xSemaphoreCreateMutex();
+    swap_mutex = xSemaphoreCreateMutex();
+    
+    if (tx_buffer_dma) memset(tx_buffer_dma, 0, sizeof(SPICommandFrame_t));
+    if (rx_buffer_a) memset(rx_buffer_a, 0, sizeof(SPIResponseFrame_t));
+    if (rx_buffer_b) memset(rx_buffer_b, 0, sizeof(SPIResponseFrame_t));
+}
+
+SPIMaster::~SPIMaster() {
+    if (tx_buffer_dma) free(tx_buffer_dma);
+    if (rx_buffer_a) free(rx_buffer_a);
+    if (rx_buffer_b) free(rx_buffer_b);
+    if (spi_mutex) vSemaphoreDelete(spi_mutex);
+    if (data_mutex) vSemaphoreDelete(data_mutex);
+    if (swap_mutex) vSemaphoreDelete(swap_mutex);
+}
+
+bool SPIMaster::begin() {
+    if (!tx_buffer_dma || !rx_buffer_a || !rx_buffer_b) {
+        Serial.println("❌ Error: Buffers DMA no asignados");
+        return false;
+    }
+    
+    pinMode(SPI_MASTER_SS, OUTPUT);
+    digitalWrite(SPI_MASTER_SS, HIGH);
+    
+    spi_bus_config_t buscfg = {
+        .mosi_io_num = SPI_MASTER_MOSI,
+        .miso_io_num = SPI_MASTER_MISO,
+        .sclk_io_num = SPI_MASTER_CLK,
+        .quadwp_io_num = -1,
+        .quadhd_io_num = -1,
+        .max_transfer_sz = sizeof(SPIResponseFrame_t),  // Tamaño máximo
+        .flags = 0,
+        .intr_flags = 0
+    };
+    
+    spi_device_interface_config_t devcfg = {
+        .command_bits = 0,
+        .address_bits = 0,
+        .dummy_bits = 0,
+        .mode = 0,
+        .duty_cycle_pos = 128,
+        .cs_ena_pretrans = 0,
+        .cs_ena_posttrans = 0,
+        .clock_speed_hz = 1000000,
+        .input_delay_ns = 0,
+        .spics_io_num = SPI_MASTER_SS,
+        .flags = 0,
+        .queue_size = 1,
+        .pre_cb = NULL,
+        .post_cb = NULL,
+    };
+    
+    esp_err_t ret = spi_bus_initialize(SPI2_HOST, &buscfg, SPI_DMA_CH_AUTO);
+    if (ret != ESP_OK) {
+        Serial.printf("❌ Error bus SPI: %s\n", esp_err_to_name(ret));
+        return false;
+    }
+    
+    ret = spi_bus_add_device(SPI2_HOST, &devcfg, &spi);
+    if (ret != ESP_OK) {
+        Serial.printf("❌ Error dispositivo SPI: %s\n", esp_err_to_name(ret));
+        return false;
+    }
+    
+    initialized = true;
+    Serial.printf("✅ SPI Master listo (%d bytes/transacción)\n", sizeof(SPIResponseFrame_t));
+    return true;
+}
+
+bool SPIMaster::sendSPIFrame(uint8_t* data, size_t len) {
+    if (!data || !initialized || !tx_buffer_dma || !rx_dma) return false;
+    
+    // Copiar comando al buffer DMA
+    memcpy(tx_buffer_dma, data, min(len, sizeof(SPICommandFrame_t)));
+    memset(rx_dma, 0, sizeof(SPIResponseFrame_t));
+    
+    spi_transaction_t trans = {};
+    trans.length = sizeof(SPIResponseFrame_t) * 8;  // ✅ Tamaño fijo = respuesta completa
+    trans.tx_buffer = tx_buffer_dma;
+    trans.rx_buffer = rx_dma;
+    
+    esp_err_t ret = spi_device_transmit(spi, &trans);
+    
+    if (ret == ESP_OK) {
+        // Intercambio atómico de buffers
+        swapBuffers();
+        
+        // Validar respuesta desde buffer seguro
+        if (rx_safe->magic == SPI_MAGIC_SLAVE) {
+            uint16_t crc = calculateCRC16(
+                (const uint8_t*)&rx_safe->payload, sizeof(SensorPayload_t));
+            if (crc == rx_safe->crc16) {
+                errorCounter = 0;
+                return true;
+            }
+        }
+    }
+    
+    errorCounter++;
+    return false;
+}
+
+void SPIMaster::swapBuffers() {
+    if (xSemaphoreTake(swap_mutex, pdMS_TO_TICKS(2)) == pdTRUE) {
+        SPIResponseFrame_t* temp = rx_safe;
+        rx_safe = rx_dma;
+        rx_dma = temp;
+        xSemaphoreGive(swap_mutex);
+    }
+}
+
+SensorPayload_t SPIMaster::getLastResponse(SensorPayload_t* payload) {
+    SensorPayload_t result = {};
+    if (xSemaphoreTake(swap_mutex, pdMS_TO_TICKS(5)) == pdTRUE) {
+        if (rx_safe) result = rx_safe->payload;
+        xSemaphoreGive(swap_mutex);
+    }
+    if (payload) *payload = result;
+    return result;
+}
+
+// SPISlave.cpp
+void SPISlave::queueNextTransaction() {
+    memset(spi_rx_buffer, 0, sizeof(SPICommandFrame_t));
+    
+    memset(&transaction, 0, sizeof(spi_slave_transaction_t));
+    
+    // ✅ Usar el tamaño MÁS GRANDE para que coincida con el Master
+    transaction.length = sizeof(SPIResponseFrame_t) * 8;  // 512 bits
+    transaction.rx_buffer = spi_rx_buffer;
+    transaction.tx_buffer = spi_tx_buffer;
+    
+    esp_err_t ret = spi_slave_queue_trans(spi_host, &transaction, portMAX_DELAY);
+    if (ret != ESP_OK) {
+        Serial.printf("❌ Error queue: 0x%X\n", ret);
+    }
+}
+Así puede funcionar?
 
 ¡Vas por excelente camino! Has implementado el patrón de **Double-Buffering (Ping-Pong)** de una forma genial para evitar condiciones de carrera, y la reserva de memoria alineada para el DMA está perfecta.
 Sin embargo, **todavía no va a funcionar** debido a una discrepancia de nombres que romperá la compilación, un olvido de concurrencia y un **peligro crítico de corrupción de memoria (Buffer Overflow) en el Slave**.
