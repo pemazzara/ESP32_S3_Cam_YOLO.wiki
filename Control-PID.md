@@ -35,7 +35,7 @@ Como el bucle corre cada 20 ms ($0.02\text{ s}$) y el disco tiene 20 ranuras, la
 
 $$\text{RPS} = \frac{\text{Pulsos}}{20 \times 0.02\text{ s}} = \frac{\text{Pulsos}}{0.4} = \text{Pulsos} \times 2.5$$
 
-$$\text{RPM} = \text{RPS} \times 60 = \text{Pulsos} \times 750$$
+$$\text{RPM} = \text{RPS} \times 60 = \text{Pulsos} \times 150$$
 
 ---
 
