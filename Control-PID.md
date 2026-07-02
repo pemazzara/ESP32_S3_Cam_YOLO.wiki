@@ -33,7 +33,7 @@ Para integrar los **encoders FC-03** y lograr el lazo cerrado real combinando la
 
 Como el bucle corre cada 20 ms ($0.02\text{ s}$) y el disco tiene 20 ranuras, la conversión a RPM reales es:
 
-$$\text{RPS} = \frac{\text{Pulsos}}{20 \times 0.02\text{ s}} = \frac{\text{Pulsos}}{0.08} = \text{Pulsos} \times 12.5$$
+$$\text{RPS} = \frac{\text{Pulsos}}{20 \times 0.02\text{ s}} = \frac{\text{Pulsos}}{0.4} = \text{Pulsos} \times 2.5$$
 
 $$\text{RPM} = \text{RPS} \times 60 = \text{Pulsos} \times 750$$
 
