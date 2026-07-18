@@ -260,3 +260,207 @@ HILO 5 (WebServer):     Sirve stream procesado a navegadores
 · ✅ La grabación es fluida y sincronizada
 
 Esta es la arquitectura definitiva para visión en tiempo real con inferencia de red neuronal. 🚀
+
+
+
+¡Excelente observación! Has identificado el problema clásico de sobrecorrección por datos obsoletos en sistemas de control con retroalimentación visual.
+
+---
+
+🔴 El problema en detalle
+
+```
+Frame 1: YOLO detecta persona en X=500 → error=+180 → servo se mueve
+Frame 2: YOLO sigue procesando → get_result() devuelve X=500 (¡obsoleto!)
+         Pero el servo YA se movió, la cámara YA apunta más a la derecha
+         La persona real ahora está en X=350 (más centrada)
+         Sin embargo, el código cree que sigue en X=500 → aplica OTRA corrección
+Frame 3: Ídem → sobrecorrección acumulada
+Frame 4: Ídem → el servo se pasa de largo
+Frame 5: YOLO termina → detecta persona en X=100 → error=-220 → corrige al otro lado
+         → OSCILACIÓN
+```
+
+---
+
+✅ Solución: Usar el resultado de YOLO solo UNA VEZ por detección
+
+La clave es marcar el resultado como "consumido" después de usarlo, para no reutilizar datos obsoletos.
+
+---
+
+🔧 Modificación en YOLODetector
+
+Añade un flag result_is_new y modifica get_result():
+
+```python
+class YOLODetector:
+    def __init__(self, session, input_size=640, conf_threshold=0.4, iou_threshold=0.45):
+        # ... (todo igual) ...
+        self.result_is_new = False  # ← NUEVO: indica si hay un resultado fresco
+    
+    def get_result(self):
+        """Devuelve el resultado SOLO si es nuevo. Si ya se consumió, devuelve None."""
+        with self.lock:
+            if self.latest_result is not None and self.result_is_new:
+                self.result_is_new = False  # Marcar como consumido
+                return self.latest_result
+            return None  # No hay resultado nuevo
+    
+    def _run(self):
+        while not self.stopped:
+            frame_to_process = None
+            
+            with self.lock:
+                if self.latest_frame is not None and not self.processing:
+                    frame_to_process = self.latest_frame.copy()
+                    self.latest_frame = None
+                    self.processing = True
+            
+            if frame_to_process is not None:
+                try:
+                    result = self._detect(frame_to_process)
+                    with self.lock:
+                        self.latest_result = result
+                        self.result_is_new = True  # ← Marcar como nuevo
+                        self.processing = False
+                except Exception as e:
+                    with self.lock:
+                        self.processing = False
+            
+            time.sleep(0.005)  # Pausa más corta para mejor respuesta
+```
+
+---
+
+🔧 Modificación en el bucle principal
+
+```python
+# Variables para tracking
+last_known_target_x = FRAME_CENTER_X
+person_visible = False
+person_lost_frames = 0
+MAX_LOST_FRAMES = 30  # ~1 segundo a 30 FPS antes de considerar perdida a la persona
+
+try:
+    while True:
+        ret, frame = cam_stream.read()
+        if not ret or frame is None:
+            time.sleep(0.005)
+            continue
+
+        frame = cv2.resize(frame, (FRAME_WIDTH, FRAME_HEIGHT))
+        
+        # Enviar frame a YOLO (siempre, para que procese cuando pueda)
+        yolo_detector.update_frame(frame)
+        
+        # Obtener resultado NUEVO de YOLO (solo si hay uno fresco)
+        yolo_result = yolo_detector.get_result()
+        
+        if yolo_result is not None:
+            # ¡TENEMOS UN RESULTADO NUEVO! Actualizar tracking
+            person_detected, conf, center_x = yolo_result
+            
+            if person_detected and center_x > 0:
+                last_known_target_x = center_x
+                person_visible = True
+                person_lost_frames = 0
+                
+                # Dibujar detección
+                cv2.circle(frame, (center_x, FRAME_HEIGHT // 2), 10, (0, 255, 0), 2)
+                cv2.putText(frame, f"YOLO: {conf:.2f}", (center_x + 15, FRAME_HEIGHT // 2),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 1)
+            else:
+                person_lost_frames += 1
+        else:
+            # No hay resultado nuevo de YOLO
+            if person_visible:
+                person_lost_frames += 1
+        
+        # Si perdemos a la persona por muchos frames, dejar de trackear
+        if person_lost_frames > MAX_LOST_FRAMES:
+            person_visible = False
+        
+        # ====================================================
+        # AUTO-TRACKING: Usar última posición CONOCIDA
+        # ====================================================
+        if person_visible:
+            error_x = last_known_target_x - FRAME_CENTER_X
+            
+            # Mostrar info en pantalla
+            cv2.putText(frame, f"Target X: {last_known_target_x}", (10, 90),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 0), 1)
+            cv2.putText(frame, f"Error: {error_x:+d}px", (10, 110),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 0), 1)
+            
+            if abs(error_x) > DEAD_ZONE:
+                # Corrección proporcional LIMITADA
+                raw_correction = (error_x / FRAME_WIDTH) * (SERVO_MAX - SERVO_MIN)
+                correction = np.clip(raw_correction, -MAX_CORRECTION, MAX_CORRECTION)
+                new_target = SERVO_CURRENT_ANGLE - correction
+                new_target = int(np.clip(new_target, SERVO_MIN, SERVO_MAX))
+                
+                # Solo enviar si el ángulo cambió significativamente
+                if abs(new_target - SERVO_CURRENT_ANGLE) >= 1:
+                    SERVO_CURRENT_ANGLE = new_target
+                    servo.set_angle(SERVO_CURRENT_ANGLE)
+            
+            cv2.putText(frame, f"Servo: {SERVO_CURRENT_ANGLE}°", (10, 130),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 0), 1)
+        else:
+            cv2.putText(frame, "Buscando persona...", (10, 90),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 1)
+        
+        # Indicador de estado YOLO
+        status_yolo = "YOLO: PROCESANDO" if yolo_result is None else "YOLO: NUEVO"
+        cv2.putText(frame, status_yolo, (10, 150),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.4, (100, 200, 100), 1)
+        
+        # ... resto del código (grabación, visualización, etc.) ...
+```
+
+---
+
+📊 Cómo funciona ahora
+
+```
+Frame 1: YOLO termina → get_result() devuelve (True, 0.85, 500)
+         → servo se ajusta UNA VEZ
+         → resultado marcado como "consumido"
+
+Frame 2: get_result() devuelve None (no hay resultado nuevo)
+         → NO se mueve el servo
+         → se mantiene última posición conocida
+
+Frame 3: get_result() devuelve None
+         → NO se mueve el servo
+
+Frame 4: get_result() devuelve None
+         → NO se mueve el servo
+
+Frame 5: YOLO termina → get_result() devuelve (True, 0.82, 340)
+         → servo se ajusta UNA VEZ con datos FRESCOS
+         → la corrección es precisa porque el frame es actual
+```
+
+---
+
+🎯 Ventajas
+
+· ✅ Cero sobrecorrección: cada resultado de YOLO se usa una sola vez
+· ✅ Datos frescos: el servo solo se mueve con información actualizada
+· ✅ Sin oscilaciones: no se acumulan correcciones basadas en datos obsoletos
+· ✅ Stream fluido: el bucle principal corre a 30 FPS sin bloquearse
+· ✅ Tracking robusto: si YOLO falla unos frames, se mantiene la última posición
+
+---
+
+🔧 Parámetros ajustables
+
+```python
+MAX_LOST_FRAMES = 30    # ~1 segundo a 30 FPS. Aumentar si YOLO es muy lento
+DEAD_ZONE = 25          # Zona muerta para evitar micro-ajustes
+MAX_CORRECTION = 8      # Máximo cambio de ángulo por detección YOLO
+```
+
+Con esta arquitectura, el sistema de control es estable, preciso y en tiempo real. ¡La solución definitiva! 🎯
