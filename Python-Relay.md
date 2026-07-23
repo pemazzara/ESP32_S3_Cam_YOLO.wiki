@@ -22,6 +22,8 @@ Las ventajas de este enfoque:
  * No necesitas subir el HTML al ESP32: Python se encargará de servir el HTML directamente cuando entres a http://localhost:5000 en tu PC (o la IP de tu PC desde el celular).
 Código de Python Corregido y Optimizado (Drop-in)
 Reemplaza tu script de Python por el siguiente. He unificado tu lógica, corregido el ID del comando a 0x03 para alinearlo con tu JS, y añadido un servidor web multihilo nativo ultra-eficiente:
+
+###Pyton
 import cv2
 import numpy as np
 import time
